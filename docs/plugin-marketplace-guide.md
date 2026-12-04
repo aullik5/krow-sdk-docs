@@ -239,11 +239,26 @@ paper-search/
 
 ### 3.5 工具 `tools/`
 
+**市场工具作者接口 v1（稳定）**。本节首次给作者契约编号：v1 指 `get_tools()` 的最小返回形状及可选 `on_load(ctx)` 的六个属性，不是包格式版本，也不是 `ctx.sdk_version`，不需要新增清单字段。
+
+`get_tools()` 返回一个列表，每个元素是描述一个工具的字典，至少包含 `name`（工具名，`str`）、`description`（说明，`str`）、`input_schema`（JSON Schema，`dict`）和 `handler`（按关键字参数调用的 Python callable）。SDK 的其他注册选项不属于 v1 的最小形状。
+
+插件可以不实现 `on_load(self, ctx)`。宿主调用它时，插件按 `ctx.字段名` 读取以下属性。非 SDK 宿主可以提供同形对象，无需继承 `SDKContext`。右栏是适配要求，不表示现有客户端已经实现。
+
+| 属性 | SDK 类型与含义 | 非 SDK 宿主允许值 |
+|---|---|---|
+| `plugin_id` | `str`，当前加载的插件标识 | 当前插件的非空标识字符串，不是宿主或工具名。 |
+| `project_root` | `pathlib.Path`，项目根目录 | 指向项目根或宿主分配的项目工作目录的 `Path`，不是路径字符串或 `None`。 |
+| `logger` | `logging.Logger`，按插件标识命名 | 插件专用的 Python logger，或具有相同日志调用方式的适配器。 |
+| `event_bus` | `EventBusReader`，只读订阅视图 | 兼容的只读视图；无事件源时可接受订阅并返回令牌、支持退订但不投递事件，读取近期事件返回空集合。不是 `None`，不提供发布能力。 |
+| `sdk_version` | `str`，SDK 构建路径传实际 SDK 版本 | 没有 SDK 时可传占位字符串，如 CLI 自测路径沿用的 `"0.1.0"`；不要据此选择能力或判断契约版本。 |
+| `config` | `dict[str, Any]`，由插件解释的配置 | 当前插件的配置字典；无配置时给空字典 `{}`，不是 `None`。 |
+
 ```python
 class PaperSearchTools:
     plugin_id = "paper_search"
 
-    def on_load(self, ctx):            # 可选：加载时调用一次。ctx 字段：plugin_id / project_root / logger / event_bus（只读订阅）/ sdk_version（宿主路径为真实版本，`krow tool` 自测路径里是占位值，不要据此做分支）/ config（当前为空 dict）；可选 on_unload(self) 在插件被卸载时调用
+    def on_load(self, ctx):            # 可选；卸载时可用 on_unload(self) 释放资源
         pass
 
     def get_tools(self):
