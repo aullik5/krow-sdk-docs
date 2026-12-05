@@ -209,9 +209,9 @@ paper-search/
 | 限制 | 值 |
 |---|---|
 | 包格式 | `tar.gz`，归档里**恰好一个**含 `plugin.json` 的顶层目录；`plugin.json` 不能平铺在归档根；一个归档只能放一个插件 |
-| 上传包大小（压缩后） | **≤ 8 MB**（组员工作台拉插件整包的上限） |
-| 解压后总大小 | ≤ 64 MB |
-| 单个文件 | ≤ 8 MB |
+| 上传包大小（压缩后） | **≤ 100 MB**（= 资产库单文件上限；任务 dde6ac7d 放开了旧的整包上限）。超过 24 MB 的包不再 base64 内联进请求体：`krow plugin publish` 自动分片直传进桌面后按 `file_id` 入库，开发者接口走 `source_url` / `workspace_id + file_id`（见 §6.4） |
+| 解压后总大小 | ≤ 1 GB（防解压炸弹的安全网；星球网页包 `app/` 不再单独设上限） |
+| 单个文件 | ≤ 100 MB（= 资产库单文件上限；修图助手的 32 MB ffmpeg 核心在此之下） |
 | 文件数 | ≤ 2000 |
 | `plugin.json` | ≤ 256 KB，必须是 JSON 对象 |
 | `mcp.json` | ≤ 256 KB |
@@ -374,7 +374,7 @@ class PaperSearchTools:
 | `tool_names entry '...' must start with tool_prefix '...'` | 工具名前缀不对 |
 | `mcp.json server '...' must have exactly one of string 'command' (stdio) or 'url' (remote)` | 服务器配置要在 `command` 和 `url` 里二选一 |
 | `Tar archive contains a non-regular file (symlink/hardlink/device)` | 包里有符号链接等 |
-| `File '...' exceeds the 8388608 byte per-file limit` | 单文件超过 8 MB |
+| `File '...' exceeds the 104857600 byte per-file limit` | 单文件超过 100 MB |
 | `mcp.json must contain an object 'mcpServers'` | 根键写错（例如写成 `servers`）或缺失 |
 | `plugin.json must declare at least one component (skills, tools or mcp_servers)` | 三类组件全空 |
 | `Tar entry escapes the archive root: ...` | 路径含 `..` |
@@ -401,7 +401,7 @@ COPYFILE_DISABLE=1 tar --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_
 
 # 4) 看一眼包内容：只有一个顶层目录、没有隐藏杂物、没有符号链接
 tar tzvf my-plugin-1.0.0.tar.gz
-ls -l my-plugin-1.0.0.tar.gz      # 压缩后 ≤ 8 MB
+ls -l my-plugin-1.0.0.tar.gz      # 压缩后 ≤ 100 MB
 ```
 
 **有 Krow Agent SDK 的开发者可以让工具真正跑一遍**（与平台组员 `krow tool run` 用的是同一条加载路径）。需要 `krow` 命令及其运行时：公开包 `krow-agent-sdk`（本指南实测版本 0.9.5.27）提供 `krow` 入口，运行时模块的获取方式以 SDK 文档（[`runtime-install.md`](./runtime-install.md)）为准。只装了公开 wheel 没装运行时时，`krow tool list` 会以返回码 3 退出并提示「krow 运行时不可用 … 请安装 krow-agent-sdk-runtime 或在仓库根运行」——这是缺运行时，不是插件写错：
@@ -424,7 +424,7 @@ krow tool run my_plugin.search --arg query=测试 --json
 - [ ] `skills/` 每个子目录都已声明，SKILL.md 的 `name` 等于目录名，`description` 非空
 - [ ] `tool_names` 每项以前缀开头，并且和 `get_tools()` 返回的一一对应
 - [ ] `mcp.json` 的服务器名和 `components.mcp_servers` 完全相同，每个服务器只有 `command` 或 `url` 之一
-- [ ] 没有符号链接；压缩包 ≤8 MB、解压 ≤64 MB、单文件 ≤8 MB、文件 ≤2000 个
+- [ ] 没有符号链接；压缩包 ≤100 MB、解压 ≤1 GB、单文件 ≤100 MB、文件 ≤2000 个
 - [ ] 没有密钥、令牌、个人数据（包括 README 里的示例）
 - [ ] 有中文展示名、中文描述，README 写了用法和一个可复现的示例任务
 - [ ] 包里没有 `__pycache__`、`.pyc`、`.DS_Store`、`._xxx`（`tar tzvf` 看一遍）
@@ -472,7 +472,7 @@ krow tool run my_plugin.search --arg query=测试 --json
 
 ### 5.3 提交新版本
 
-1. 打包成 `tar.gz`（≤8 MB）。
+1. 打包成 `tar.gz`（≤100 MB；超过 24 MB 的包网页会先分片直传进本小组桌面再提交，不占请求体）。
 2. 在「提交新版本」上传，选上架层，写「这次改了什么」（≤2000 字符；审核员和装了插件的主人都会看到）。
 3. 点「**先检查一遍**」查看逐条结果（不入库）。
 4. 全部没有「不通过」后点「**提交审核**」。
@@ -559,7 +559,7 @@ krow tool run my_plugin.search --arg query=测试 --json
 
 | HTTP 状态 | code | 含义 |
 |---|---|---|
-| 400 | `INVALID_REQUEST` | 参数不合法（命名空间、展示名、邮箱、更新说明超长、未同意当前协议、base64 不合法、包超过 8 MB 等）。平台网关自身校验的部分 body 为 `{"error": "..."}` 字符串形式 |
+| 400 | `INVALID_REQUEST` | 参数不合法（命名空间、展示名、邮箱、更新说明超长、未同意当前协议、base64 不合法、内联包超过 24 MB、`source_url` 指向的包超过 100 MB 等）。平台网关自身校验的部分 body 为 `{"error": "..."}` 字符串形式 |
 | 401 | — | 未登录或令牌无效 |
 | 403 | `FORBIDDEN` | 开发者身份已暂停；协议有更新未重新同意；无权选择该上架层 |
 | 404 | `NOT_FOUND` | 还没有开发者身份；没有可撤回的待审版本 |
@@ -663,7 +663,8 @@ krow tool run my_plugin.search --arg query=测试 --json
 
 | 字段 | 必需 | 说明 |
 |---|---|---|
-| `tarball_b64` | 是 | 插件 `tar.gz` 的标准 base64（不带 `data:` 前缀）；解码后 ≤8 MB |
+| `tarball_b64` | 二选一 | 插件 `tar.gz` 的标准 base64（不带 `data:` 前缀）；解码后 ≤24 MB。更大的包用下一行 |
+| `file_id` + `workspace_id` | 二选一 | 大包（≤100 MB）：先经 `POST /v1/teams/{workspace_id}/desk/uploads` 分片直传进你自己小组的桌面（与资产库同一条上传链），把回执里的 `id` 作 `file_id`；服务端核归属后换成短时效预签名地址 `source_url` 交给市场流式拉取、校验、解包。可选 `sha256`（整包 sha256）让市场拉完核对 |
 | `tier` | 是 | `community` 或 `partner`（后者需已开通） |
 | `dry_run` | 否 | `true` = 只检查不入库（「先检查一遍」） |
 | `release_notes` | 否 | 这次改了什么，≤2000 字符 |
